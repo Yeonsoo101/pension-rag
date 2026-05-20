@@ -20,6 +20,19 @@ deliberately scoped to show **two** things, not just one:
 | **Admin dashboard** | `http://localhost:3000/admin` — 7-day cost trend, latency breakdown per stage, error rate, circuit-breaker state, auto-refreshes every 30s |
 | **API docs** | `http://localhost:8000/docs` — FastAPI / OpenAPI |
 
+### Screenshots
+
+> Drop PNGs into `docs/screenshots/` with the filenames below and they will appear here.
+
+**Chat UI — answer with grounded sources**
+![Chat UI](docs/screenshots/chat.png)
+
+**Admin dashboard — cost, latency breakdown, error rate, breaker state**
+![Admin dashboard](docs/screenshots/admin.png)
+
+**Eval harness — terminal output from `python -m tests.eval.runner`**
+![Eval run](docs/screenshots/eval.png)
+
 ---
 
 ## Architecture
@@ -244,13 +257,69 @@ All tuneables live in `backend/app/config.py` and can be overridden via environm
 
 ---
 
+## Evaluation harness
+
+A small offline eval lives at `backend/tests/eval/` and grades the live RAG pipeline
+against 15 golden Q&A pairs (12 in-scope + 3 out-of-scope). Each answer is scored on
+three orthogonal axes:
+
+| Score | What it measures | How it's computed |
+|---|---|---|
+| **Faithfulness** | Every claim in the answer is supported by retrieved context | LLM-as-judge (`gpt-4o-mini`, temperature 0) |
+| **Source-citation** | Cited sources contain the expected document fragments | Deterministic substring match against `expected_sources` |
+| **Refusal-appropriate** | System refuses iff the question is out-of-scope | Deterministic phrase detection |
+
+The runner calls the same `retrieve()` and `generate_answer()` functions the API uses,
+so the eval grades the real pipeline — not a mock. Each run writes a timestamped
+markdown + JSON report under `backend/tests/eval/reports/` (gitignored).
+
+```bash
+cd backend
+
+# Standalone — produces a human-readable markdown report
+python -m tests.eval.runner
+
+# Pytest gate — asserts aggregate scores stay above thresholds (opt-in: costs API calls)
+RUN_EVAL=1 pytest tests/eval/test_eval.py -v          # bash / WSL
+$env:RUN_EVAL = "1"; pytest tests/eval/test_eval.py -v  # PowerShell
+```
+
+Thresholds (in `test_eval.py`): faithfulness ≥ 0.80, source-citation ≥ 0.70,
+refusal-appropriate ≥ 0.80, zero pipeline errors. Tighten as the system improves.
+
+### What the eval caught
+
+The harness paid for itself on the first run. Each row is a real run on the same
+15 golden questions; nothing in the eval set itself changed between runs.
+
+| Run | Faithfulness | Source-citation | Refusal | What changed |
+|---|---|---|---|---|
+| 1 — first run | 1.00 | **0.37** | 0.93 | Baseline. Source score immediately flagged something wrong. |
+| 2 — after metadata fix | 1.00 | **0.97** | 0.93 | Fixed `aviva_retrieval.py` to write `source`/`section` metadata. Also fixed a separate indentation bug in the AI-summary prompt and made the ingester loop over all four PDFs instead of one hardcoded path. |
+
+**The bug the eval surfaced:** faithfulness was 1.00 from day one — the system wasn't
+hallucinating — but source-citation was 0.37. Drilling into the report showed every
+Aviva-PDF chunk in the cited sources rendering as `('Unknown', '')`. The ingestion
+script had only written `original_content` to chunk metadata, so `generation.py` fell
+back to `"Unknown"` for any answer drawn from the PDFs. The Sources panel in the chat
+UI was silently broken for ~half the corpus, and only the eval made it visible.
+
+**A second silent win in run 2:** q09 ("What is the lump sum allowance?") refused
+in run 1 because the LSA chunk wasn't retrievable. After re-ingestion it answers
+correctly. The refusal score stayed at 0.93 only because a separate question hit a
+detector edge case (the answer used "do not contain" where the regex looked for
+"does not contain") — that's an eval-set bug, not a system regression.
+
+---
+
 ## Known limitations / what's next
 
 Honest about scope — this is a portfolio/interview project, not a production system.
 
 - **No auth.** Session IDs are unguessable UUIDs but anyone with one can read the history.
-- **No tests yet.** A pytest harness with a small golden-question evaluation set is the
-  obvious next step.
+- **Eval set is small.** 15 golden questions is enough to catch regressions but not enough
+  to claim coverage. Expanding it (and adding adversarial / jailbreak cases) is the next
+  step.
 - **No streaming.** Answers arrive as a single block; SSE / WebSocket streaming would
   meaningfully improve perceived latency.
 - **Single-process circuit breaker.** State is in-process; a multi-worker deployment would
