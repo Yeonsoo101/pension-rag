@@ -1,0 +1,268 @@
+# Pension RAG
+
+A retrieval-augmented chatbot that answers questions about UK workplace pensions, grounded in
+Aviva employee pension guides and `gov.uk` workplace-pension guidance. The project is
+deliberately scoped to show **two** things, not just one:
+
+1. **A working RAG product** — hybrid retrieval, reranking, conversational memory, sources, a
+   chat UI.
+2. **The engineering around the product** — cost/latency observability, a circuit breaker,
+   structured persistence, a live admin dashboard. The things that decide whether an LLM
+   application survives contact with production.
+
+---
+
+## Demo at a glance
+
+| | |
+|---|---|
+| **Chat UI** | `http://localhost:3000/chat` — session sidebar, message history, expandable Sources panel |
+| **Admin dashboard** | `http://localhost:3000/admin` — 7-day cost trend, latency breakdown per stage, error rate, circuit-breaker state, auto-refreshes every 30s |
+| **API docs** | `http://localhost:8000/docs` — FastAPI / OpenAPI |
+
+---
+
+## Architecture
+
+```
+┌──────────────────────────┐         ┌────────────────────────────────────────────────┐
+│  Next.js 16 (App Router) │  HTTP   │  FastAPI                                       │
+│  - /chat                 │ ──────► │  POST /chat                                    │
+│  - /admin (metrics)      │         │  GET  /sessions, /sessions/{id}/history        │
+│  - shadcn/ui + Recharts  │         │  GET  /metrics, /health                        │
+└──────────────────────────┘         └─────────────────────┬──────────────────────────┘
+                                                           │
+                              ┌────────────────────────────┼────────────────────────────┐
+                              │                            │                            │
+                       ┌──────▼──────┐            ┌────────▼────────┐         ┌─────────▼─────────┐
+                       │ Retrieval   │            │  Generation     │         │  Persistence      │
+                       │             │            │                 │         │                   │
+                       │ Query       │            │  GPT-4o         │         │  SQLite           │
+                       │ expansion   │            │  (grounded      │         │  - sessions       │
+                       │ (LLM)       │            │   system prompt,│         │  - messages       │
+                       │      │      │            │   sources cited)│         │  - request_logs   │
+                       │      ▼      │            └─────────────────┘         │    (tokens, cost, │
+                       │ Hybrid:     │                                        │     stage latency,│
+                       │  BM25 +     │                                        │     errors)       │
+                       │  Chroma     │                                        └───────────────────┘
+                       │  ensemble   │
+                       │      │      │            ┌─────────────────┐
+                       │      ▼      │            │ Circuit Breaker │
+                       │ Cohere      │            │  CLOSED / OPEN  │
+                       │ rerank      │            │  / HALF_OPEN    │
+                       └─────────────┘            │  - error-rate   │
+                                                  │  - daily cost   │
+                                                  └─────────────────┘
+```
+
+**Ingestion (offline)** lives at the repo root: `aviva_retrieval.py` parses PDFs with
+`unstructured` (hi-res OCR, table HTML), produces title-based chunks, summarises mixed
+text/table/image chunks with GPT-4o vision for searchability, then embeds and persists to
+ChromaDB. `gov_scraper.py` adds `gov.uk` workplace-pensions pages to the same collection.
+
+---
+
+## Tech stack
+
+| Layer | Choice |
+|---|---|
+| Backend | FastAPI, Uvicorn, SQLAlchemy 2.0, Pydantic v2, `pydantic-settings` |
+| LLM / embeddings | OpenAI GPT-4o, `text-embedding-3-small` |
+| Reranker | Cohere `rerank-english-v3.0` |
+| Vector store | ChromaDB (persisted on disk) |
+| Sparse retrieval | `rank_bm25` (rebuilt at process start) |
+| Ingestion | `unstructured` (hi-res, OCR via Tesseract, Poppler for `pdf2image`) |
+| Persistence | SQLite (`pension_rag.db`) |
+| Frontend | Next.js 16 (App Router), React 19, Tailwind v4, shadcn/ui, Recharts |
+
+---
+
+## Project layout
+
+```
+Pension_RAG/
+├── docs/                       # source PDFs (Aviva guides)
+├── db/chroma_db/               # persisted vector store (gitignored)
+├── aviva_retrieval.py          # PDF → chunks → AI summaries → ChromaDB
+├── gov_scraper.py              # scrape gov.uk → ChromaDB
+├── retrieval.py                # standalone retrieval sandbox (pre-API version)
+│
+├── backend/
+│   └── app/
+│       ├── main.py             # FastAPI entry, CORS, startup
+│       ├── config.py           # Pydantic settings (env-driven)
+│       ├── api/routes/
+│       │   ├── chat.py         # POST /chat — full RAG pipeline
+│       │   ├── sessions.py     # list sessions / fetch history
+│       │   ├── metrics.py      # cost / latency / error rate
+│       │   └── health.py
+│       ├── core/
+│       │   ├── retrieval.py    # hybrid retrieval + rerank + query expansion
+│       │   ├── generation.py   # GPT-4o, grounded prompt, token/cost accounting
+│       │   ├── memory.py       # rolling-window conversation memory
+│       │   └── circuit_breaker.py
+│       ├── db/
+│       │   ├── database.py     # SQLAlchemy engine + session
+│       │   ├── models.py       # Session, Message, RequestLog
+│       │   └── crud.py
+│       └── schemas/            # Pydantic request/response models
+│
+└── frontend/
+    ├── app/
+    │   ├── chat/               # main chat UI
+    │   └── admin/              # observability dashboard
+    ├── components/
+    │   ├── chat/               # ChatWindow, InputBar, SessionSidebar, SourcesPanel
+    │   └── admin/              # CostChart, LatencyChart, ErrorRateCard
+    ├── hooks/                  # useChat, useMetrics
+    └── lib/                    # api.ts, types.ts
+```
+
+---
+
+## Setup
+
+### Prerequisites
+
+- Python 3.11+
+- Node.js 20+
+- An OpenAI API key and a Cohere API key
+- For ingestion only: Tesseract OCR and Poppler (Windows paths are configured in
+  `aviva_retrieval.py` — adjust to your install)
+
+### 1. Clone and configure
+
+```bash
+git clone <repo-url> Pension_RAG
+cd Pension_RAG
+cp .env.example .env
+# then edit .env with your OPENAI_API_KEY and CO_API_KEY
+```
+
+### 2. Backend
+
+```bash
+python -m venv venv
+# Windows
+venv\Scripts\activate
+# macOS / Linux
+source venv/bin/activate
+
+pip install -r requirements.txt
+```
+
+Build the vector store (one-off, ~5–10 min depending on OCR):
+
+```bash
+python aviva_retrieval.py   # ingests the PDFs in docs/
+python gov_scraper.py       # adds gov.uk workplace-pension pages
+```
+
+Run the API:
+
+```bash
+cd backend
+uvicorn app.main:app --reload --port 8000
+```
+
+The SQLite DB is created on first startup at `backend/data/pension_rag.db`.
+
+### 3. Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000`. The frontend expects the API at `http://localhost:8000`.
+
+---
+
+## API surface
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/chat` | Send a message. Returns answer, sources, tokens, per-stage latency, cost. Creates a session if `session_id` is null. |
+| `GET` | `/sessions` | List all sessions (sidebar). |
+| `GET` | `/sessions/{id}/history` | Full message history for a session. |
+| `GET` | `/metrics` | Today's stats, last 7 days, latency breakdown per stage, circuit-breaker state. |
+| `GET` | `/health` | Liveness probe. |
+
+Full request/response schemas at `/docs` (FastAPI's built-in Swagger).
+
+---
+
+## Observability — what the admin dashboard shows
+
+This is the part of the project that's deliberately over-built for a demo. Every `/chat`
+request writes one row to `request_logs` with:
+
+- `prompt_tokens`, `completion_tokens`, `estimated_cost_usd`
+- `retrieval_ms`, `rerank_ms`, `generation_ms`, `total_ms`
+- `error` (nullable), `circuit_breaker_triggered`
+
+The dashboard reads from those rows and renders:
+
+- **Today's cost vs daily limit** (driver for the circuit breaker)
+- **Cost per day, last 7 days** (Recharts area chart)
+- **Latency breakdown** — average ms per stage, so you can see whether retrieval, rerank, or
+  generation is the bottleneck
+- **Error rate** and current circuit-breaker state (`CLOSED` / `OPEN` / `HALF_OPEN`)
+
+---
+
+## Safety and guardrails
+
+- **System prompt is grounded** — the LLM is instructed to answer *only* from retrieved
+  context and to refuse rather than speculate.
+- **Sources returned with every answer.** The chat UI's Sources panel lists the document and
+  section each answer was drawn from.
+- **No financial advice.** The system prompt signposts users to regulated advisers for
+  personal decisions.
+- **Cost cap as a kill switch.** The circuit breaker opens on a configurable daily USD limit
+  (default $5) — prevents runaway spend during demos or if someone leaves a script looping.
+- **Temperature 0.1** for answer generation — low variance, more reproducible.
+
+---
+
+## Configuration
+
+All tuneables live in `backend/app/config.py` and can be overridden via environment variables.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `LLM_MODEL` | `gpt-4o` | Generation model |
+| `EMBEDDING_MODEL` | `text-embedding-3-small` | Embedding model |
+| `RERANK_MODEL` | `rerank-english-v3.0` | Cohere reranker |
+| `RETRIEVAL_K` | `15` | Docs pulled from each retriever before reranking |
+| `RERANK_TOP_N` | `5` | Docs passed to the generator |
+| `MEMORY_WINDOW` | `8` | Messages of history injected into the prompt |
+| `DAILY_COST_LIMIT_USD` | `5.0` | Trips the circuit breaker |
+| `CB_ERROR_WINDOW` / `CB_ERROR_THRESHOLD` | `10` / `0.5` | Error-rate trip rule |
+| `CB_HALF_OPEN_SECONDS` | `60` | Cooldown before testing recovery |
+
+---
+
+## Known limitations / what's next
+
+Honest about scope — this is a portfolio/interview project, not a production system.
+
+- **No auth.** Session IDs are unguessable UUIDs but anyone with one can read the history.
+- **No tests yet.** A pytest harness with a small golden-question evaluation set is the
+  obvious next step.
+- **No streaming.** Answers arrive as a single block; SSE / WebSocket streaming would
+  meaningfully improve perceived latency.
+- **Single-process circuit breaker.** State is in-process; a multi-worker deployment would
+  need Redis or similar.
+- **Ingestion is manual.** No watcher / re-index on document update.
+
+---
+
+## Repo conventions
+
+- Backend: Python 3.11, type hints throughout, Pydantic v2 for IO boundaries.
+- Frontend: TypeScript strict, App Router, server components where they make sense.
+- Secrets only via `.env` (gitignored). `.env.example` lists the required keys.
+- Generated artefacts (`db/chroma_db/`, `backend/data/*.db`, `node_modules/`, `.next/`) are
+  gitignored — the source PDFs in `docs/` are the only inputs that need to ship.
