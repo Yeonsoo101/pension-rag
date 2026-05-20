@@ -1,5 +1,5 @@
 from datetime import datetime, date
-from sqlalchemy import func, cast, Date
+from sqlalchemy import func, case
 from sqlalchemy.orm import Session as DBSession
 from app.db.models import Message, RequestLog, Session
 
@@ -88,17 +88,17 @@ def create_request_log(db: DBSession, **kwargs) -> RequestLog:
 
 
 def get_today_stats(db: DBSession) -> dict:
-    today = date.today()
+    today_iso = date.today().isoformat()
     result = (
         db.query(
             func.count(RequestLog.id).label("total_requests"),
             func.coalesce(func.sum(RequestLog.estimated_cost_usd), 0).label("total_cost_usd"),
             func.coalesce(func.avg(RequestLog.total_ms), 0).label("avg_latency_ms"),
             func.sum(
-                func.cast(RequestLog.error.isnot(None), int)
+                case((RequestLog.error.isnot(None), 1), else_=0)
             ).label("error_count"),
         )
-        .filter(cast(RequestLog.created_at, Date) == today)
+        .filter(func.date(RequestLog.created_at) == today_iso)
         .first()
     )
     total = result.total_requests or 0
@@ -113,17 +113,22 @@ def get_today_stats(db: DBSession) -> dict:
 
 
 def get_daily_stats(db: DBSession, days: int = 7) -> list[dict]:
+    # SQLite stores datetimes as ISO strings; func.date() extracts the YYYY-MM-DD
+    # portion and returns it as a plain string, avoiding SQLAlchemy's Date result
+    # processor (which expects fromisoformat-compatible input that the SQLite
+    # cast pathway doesn't reliably produce).
+    day_col = func.date(RequestLog.created_at).label("day")
     rows = (
         db.query(
-            cast(RequestLog.created_at, Date).label("day"),
+            day_col,
             func.count(RequestLog.id).label("requests"),
             func.coalesce(func.sum(RequestLog.estimated_cost_usd), 0).label("cost_usd"),
             func.sum(
-                func.cast(RequestLog.error.isnot(None), int)
+                case((RequestLog.error.isnot(None), 1), else_=0)
             ).label("errors"),
         )
-        .group_by("day")
-        .order_by("day")
+        .group_by(day_col)
+        .order_by(day_col)
         .limit(days)
         .all()
     )
@@ -155,10 +160,10 @@ def get_latency_breakdown(db: DBSession) -> dict:
 
 
 def get_today_total_cost(db: DBSession) -> float:
-    today = date.today()
+    today_iso = date.today().isoformat()
     result = (
         db.query(func.coalesce(func.sum(RequestLog.estimated_cost_usd), 0))
-        .filter(cast(RequestLog.created_at, Date) == today)
+        .filter(func.date(RequestLog.created_at) == today_iso)
         .scalar()
     )
     return float(result or 0)
