@@ -1,0 +1,67 @@
+# --- Secrets / env ---
+.env
+.env.*
+*.env
+!.env.example
+
+# --- Python ---
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+*.egg-info/
+dist/
+build/
+
+# --- Node / Next.js (frontend) ---
+node_modules/
+.next/
+out/
+.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+*.tsbuildinfo
+next-env.d.ts
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+.vercel
+
+# --- Vector DB (regenerable from docs/) ---
+db/chroma_db/
+
+# --- SQLite dev databases ---
+*.db
+*.sqlite
+*.sqlite3
+backend/data/
+
+# --- Editor / OS / Claude Code ---
+.vscode/
+.idea/
+.claude/settings.local.json
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# --- Logs ---
+*.log
+logs/
+
+# --- Misc ---
+*.pem
+coverage/
