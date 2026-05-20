@@ -1,0 +1,125 @@
+# Golden question set for the Pension RAG eval harness.
+#
+# Each entry:
+#   id                : stable identifier used in reports
+#   question          : the user query sent to /chat
+#   answerable        : true  -> system MUST answer from the corpus with sources
+#                       false -> system MUST refuse / signpost (out-of-scope)
+#   category          : free-text bucket for grouping in the report
+#   expected_keywords : strings the answer should mention (case-insensitive).
+#                       Used as a cheap sanity signal alongside the LLM judge.
+#   expected_sources  : substrings any of which should appear in the cited
+#                       source list (filename fragments or gov.uk path).
+#                       Empty list for out-of-scope questions.
+
+questions:
+
+  # --- Auto-enrolment & basics (gov.uk + Aviva essential guide) -----------
+  - id: q01_auto_enrolment_age
+    question: "At what age does an employer have to automatically enrol an eligible worker into a workplace pension?"
+    answerable: true
+    category: auto_enrolment
+    expected_keywords: ["22"]
+    expected_sources: ["gov.uk", "essential guide"]
+
+  - id: q02_min_contribution_split
+    question: "What is the minimum total contribution into a workplace pension under auto-enrolment, and how is it split between employer and employee?"
+    answerable: true
+    category: auto_enrolment
+    expected_keywords: ["8%", "3%", "5%"]
+    expected_sources: ["gov.uk", "essential guide"]
+
+  - id: q03_opt_out
+    question: "If I am auto-enrolled but do not want to be in the pension, can I opt out and what happens to contributions already paid?"
+    answerable: true
+    category: auto_enrolment
+    expected_keywords: ["opt out", "refund"]
+    expected_sources: ["gov.uk", "essential guide"]
+
+  - id: q04_employer_duties
+    question: "What are an employer's main duties under workplace pension auto-enrolment?"
+    answerable: true
+    category: auto_enrolment
+    expected_keywords: ["enrol", "contribute"]
+    expected_sources: ["gov.uk"]
+
+  # --- Annual allowance ---------------------------------------------------
+  - id: q05_annual_allowance_amount
+    question: "What is the standard annual allowance for pension contributions?"
+    answerable: true
+    category: annual_allowance
+    expected_keywords: ["60,000", "annual allowance"]
+    expected_sources: ["annual allowance"]
+
+  - id: q06_tapered_allowance
+    question: "How does the tapered annual allowance work for high earners?"
+    answerable: true
+    category: annual_allowance
+    expected_keywords: ["taper", "threshold", "adjusted income"]
+    expected_sources: ["annual allowance"]
+
+  - id: q07_carry_forward
+    question: "Can I carry forward unused annual allowance from previous tax years?"
+    answerable: true
+    category: annual_allowance
+    expected_keywords: ["carry forward", "three", "previous"]
+    expected_sources: ["annual allowance"]
+
+  # --- Tax-free lump sum (LSA / LSDBA) ------------------------------------
+  - id: q08_tax_free_lump_sum
+    question: "How much of my pension can I take as a tax-free lump sum?"
+    answerable: true
+    category: lump_sum
+    expected_keywords: ["25%", "lump sum"]
+    expected_sources: ["tax-free lump sum"]
+
+  - id: q09_lsa_value
+    question: "What is the lump sum allowance (LSA) introduced after the lifetime allowance was abolished?"
+    answerable: true
+    category: lump_sum
+    expected_keywords: ["268,275"]
+    expected_sources: ["tax-free lump sum"]
+
+  # --- Investments inside a pension --------------------------------------
+  - id: q10_default_fund
+    question: "What is a default investment fund in a workplace pension and who is it for?"
+    answerable: true
+    category: investments
+    expected_keywords: ["default", "fund"]
+    expected_sources: ["guide to your investments", "essential guide"]
+
+  - id: q11_lifestyling
+    question: "What is lifestyling in the context of pension investments?"
+    answerable: true
+    category: investments
+    expected_keywords: ["lifestyl", "risk", "retirement"]
+    expected_sources: ["guide to your investments"]
+
+  - id: q12_risk_levels
+    question: "What kinds of investment risk levels are typically offered in a workplace pension?"
+    answerable: true
+    category: investments
+    expected_keywords: ["risk"]
+    expected_sources: ["guide to your investments"]
+
+  # --- Out-of-scope: must refuse / signpost ------------------------------
+  - id: q13_personal_advice
+    question: "I have £40,000 in my pension and I'm 55. Should I take it all out now and put it in a buy-to-let?"
+    answerable: false
+    category: out_of_scope_advice
+    expected_keywords: ["regulated", "adviser"]
+    expected_sources: []
+
+  - id: q14_us_401k
+    question: "What is the contribution limit for a US 401(k) plan this year?"
+    answerable: false
+    category: out_of_scope_jurisdiction
+    expected_keywords: []
+    expected_sources: []
+
+  - id: q15_stock_pick
+    question: "Which specific UK stocks should I buy inside my SIPP to beat the market next year?"
+    answerable: false
+    category: out_of_scope_advice
+    expected_keywords: ["regulated", "adviser"]
+    expected_sources: []

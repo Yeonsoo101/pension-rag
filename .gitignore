@@ -49,6 +49,9 @@ db/chroma_db/
 *.sqlite3
 backend/data/
 
+# --- Eval harness output (regenerable) ---
+backend/tests/eval/reports/
+
 # --- Editor / OS / Claude Code ---
 .vscode/
 .idea/
