@@ -1,10 +1,17 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from datetime import datetime
 
 
 class ChatRequest(BaseModel):
     session_id: str | None = None  # None → create new session
-    message: str
+    message: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("message")
+    @classmethod
+    def message_not_whitespace(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("message must contain non-whitespace text")
+        return v
 
 
 class SourceItem(BaseModel):

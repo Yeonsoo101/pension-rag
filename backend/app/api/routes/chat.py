@@ -75,35 +75,48 @@ def chat(request: ChatRequest, db: DBSession = Depends(get_db)):
         circuit_breaker.record_success()
 
     except Exception as exc:
-        logger.exception("RAG pipeline error: %s", exc)
-        error_msg = str(exc)
+        logger.exception("RAG pipeline error")
+        error_msg = type(exc).__name__  # don't leak full str(exc) to clients
         circuit_breaker.record_failure()
-        raise HTTPException(status_code=500, detail={"error": error_msg}) from exc
+        # Generic public message; the real traceback is in the server logs.
+        raise HTTPException(
+            status_code=500,
+            detail={"error": "Internal error while generating answer"},
+        ) from exc
 
     finally:
         total_ms = int((time.perf_counter() - t_start) * 1000)
-        crud.create_request_log(
-            db,
-            session_id=session_id,
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            estimated_cost_usd=estimated_cost,
-            retrieval_ms=retrieval_ms,
-            rerank_ms=rerank_ms,
-            generation_ms=generation_ms,
-            total_ms=total_ms,
-            error=error_msg,
-            circuit_breaker_triggered=False,
-        )
+        # Request-log write must not itself raise — logging a failure shouldn't
+        # mask the real error or 500 a successful request.
+        try:
+            crud.create_request_log(
+                db,
+                session_id=session_id,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                estimated_cost_usd=estimated_cost,
+                retrieval_ms=retrieval_ms,
+                rerank_ms=rerank_ms,
+                generation_ms=generation_ms,
+                total_ms=total_ms,
+                error=error_msg,
+                circuit_breaker_triggered=False,
+            )
+        except Exception:
+            logger.exception("Failed to write request_log for session %s", session_id)
 
-    # ── Persist messages ─────────────────────────────────────────────────────
-    crud.add_message(db, session_id, "human", request.message)
-    crud.add_message(db, session_id, "ai", answer)
-    crud.touch_session(db, session_id)
+    # ── Persist messages (best-effort; we already have the answer) ──────────
+    # If any of these fail (DB locked, race), log and continue — the user still
+    # gets their answer; the next request will re-create state as needed.
+    try:
+        crud.add_message(db, session_id, "human", request.message)
+        crud.add_message(db, session_id, "ai", answer)
+        crud.touch_session(db, session_id)
 
-    # Set title from first user message
-    if session.title == "New Chat":
-        crud.update_session_title(db, session_id, request.message[:80])
+        if session.title == "New Chat":
+            crud.update_session_title(db, session_id, request.message[:80])
+    except Exception:
+        logger.exception("Failed to persist message history for session %s", session_id)
 
     return ChatResponse(
         session_id=session_id,
