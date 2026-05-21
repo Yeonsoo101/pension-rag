@@ -1,12 +1,34 @@
 # Pension RAG
 
+## Why I built this
+
+I'm a non-British expat working in the UK. For years I had been opting out of my
+workplace pension because I genuinely didn't understand what it was — I thought the
+state pension and the workplace pension were the same thing. It was only later that
+I realised they were completely separate, and I still had questions nobody seemed
+to answer in plain language: am I eligible if I move back home? What happens to the
+contributions I've already made? How does tax work on them?
+
+The Aviva guides and gov.uk pages do contain the answers, but they're scattered
+across dozens of PDF pages and web sub-pages and written for people who already
+know the terminology. This project is the tool I wished existed when I first got
+that auto-enrolment letter.
+
+---
+
+## What I built
+
 A retrieval-augmented chatbot that answers questions about UK workplace pensions, grounded in
 Aviva employee pension guides and `gov.uk` workplace-pension guidance. The project is
-deliberately scoped to show **two** things, not just one:
+deliberately scoped to show **three** things:
 
-1. **A working RAG product** — hybrid retrieval, reranking, conversational memory, sources, a
-   chat UI.
-2. **The engineering around the product** — cost/latency observability, a circuit breaker,
+1. **A working RAG product** — hybrid retrieval, reranking, query expansion, conversational
+   memory, sources cited with every answer, a chat UI.
+2. **An offline eval that grades the live pipeline** — 15 golden Q&A pairs scored on
+   faithfulness, source-citation, and refusal-correctness. The thing that catches regressions
+   before production does. (It also caught a real metadata bug on its first run — see
+   [Evaluation harness](#evaluation-harness).)
+3. **The engineering around the product** — cost/latency observability, a circuit breaker,
    structured persistence, a live admin dashboard. The things that decide whether an LLM
    application survives contact with production.
 
@@ -21,8 +43,6 @@ deliberately scoped to show **two** things, not just one:
 | **API docs** | `http://localhost:8000/docs` — FastAPI / OpenAPI |
 
 ### Screenshots
-
-> Drop PNGs into `docs/screenshots/` with the filenames below and they will appear here.
 
 **Chat UI — answer with grounded sources**
 ![Chat UI](docs/screenshots/chat.png)
@@ -188,7 +208,10 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. The frontend expects the API at `http://localhost:8000`.
+Open `http://localhost:3000`. The frontend expects the API at `http://localhost:8000`. If
+you run the backend on a different port, override with `NEXT_PUBLIC_API_URL` in
+`frontend/.env.local` and restart the dev server (Next.js only reads `.env.local` at
+startup, not on hot-reload).
 
 ---
 
@@ -292,10 +315,10 @@ refusal-appropriate ≥ 0.80, zero pipeline errors. Tighten as the system improv
 The harness paid for itself on the first run. Each row is a real run on the same
 15 golden questions; nothing in the eval set itself changed between runs.
 
-| Run | Faithfulness | Source-citation | Refusal | What changed |
+| Run | Faithfulness | Source-citation | Refusal | What changed between runs |
 |---|---|---|---|---|
-| 1 — first run | 1.00 | **0.37** | 0.93 | Baseline. Source score immediately flagged something wrong. |
-| 2 — after metadata fix | 1.00 | **0.97** | 0.93 | Fixed `aviva_retrieval.py` to write `source`/`section` metadata. Also fixed a separate indentation bug in the AI-summary prompt and made the ingester loop over all four PDFs instead of one hardcoded path. |
+| 1 — baseline | 1.00 | **0.37** | 0.93 | First run. Source-citation immediately flagged something wrong. |
+| 2 — after ingestion fix | 1.00 | **0.97** | 0.93 | Wrote `source` / `section` to chunk metadata in `aviva_retrieval.py`; fixed an indentation bug in the AI-summary prompt; made the ingester loop over all four PDFs instead of one hardcoded path. |
 
 **The bug the eval surfaced:** faithfulness was 1.00 from day one — the system wasn't
 hallucinating — but source-citation was 0.37. Drilling into the report showed every
